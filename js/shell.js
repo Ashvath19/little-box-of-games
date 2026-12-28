@@ -1,0 +1,226 @@
+// Builds the page around a game and gives the game its tools (ctx).
+import { GAMES } from './games.js';
+import { el } from './dom.js';
+import { getBest, saveBest } from './scores.js';
+
+const game = GAMES.find((g) => g.slug === document.body.dataset.game);
+const KEYS = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  w: 'up', s: 'down', a: 'left', d: 'right', ' ': 'action', Enter: 'action',
+};
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+document.title = `${game.name} | Little Box of Games`;
+document.body.style.setProperty('--box', game.color);
+document.body.style.setProperty('--box-ink', game.ink);
+
+const bestText = () => {
+  const best = getBest(game.slug);
+  return best === null ? 'None yet' : `${best}${game.unit}`;
+};
+const scoreOut = el('output', {}, '0');
+const bestOut = el('output', {}, bestText());
+const statusLine = el('p', { className: 'status' });
+statusLine.setAttribute('role', 'status');
+const stage = el('div', { className: 'stage' });
+const resultTitle = el('h2');
+const resultDetail = el('p');
+const againBtn = el('button', { type: 'button' }, 'Play again');
+const lookBtn = el('button', { type: 'button', className: 'quiet' }, 'Look at the board');
+const result = el('div', { className: 'result', hidden: true }, resultTitle, resultDetail,
+  el('div', { className: 'row' }, againBtn, lookBtn));
+const restartBtn = el('button', { type: 'button' }, 'Restart');
+const options = el('div', { className: 'options' });
+const scores = el('div', { className: 'scores' }, el('p', {}, `${game.scoreLabel ?? 'Score'} `, scoreOut));
+if (game.better) scores.append(el('p', {}, 'Best ', bestOut));
+
+document.querySelector('#game').append(
+  el('header', { className: 'bar' }, el('a', { className: 'back', href: '../' }, 'All games'), el('h1', {}, game.name), scores),
+  statusLine,
+  el('div', { className: 'table' }, stage, result),
+  el('div', { className: 'controls' }, restartBtn, options),
+  el('p', { className: 'how' }, game.how),
+  el('p', { className: 'how-touch' }, game.touch),
+);
+
+const selects = new Map();
+let run = null;
+let create = null;
+
+function makeContext(run) {
+  const { signal } = run.abort;
+  const active = () => run === current() && !run.ended;
+
+  const ctx = {
+    stage,
+    reducedMotion,
+    active,
+    setScore: (value) => { scoreOut.textContent = String(value); },
+    setStatus: (text) => { statusLine.textContent = text; },
+
+    // Listener that is removed on restart and ignored once the game ends.
+    on(target, type, fn, opts = {}) {
+      target.addEventListener(type, (event) => { if (active()) fn(event); }, { ...opts, signal });
+    },
+    button(text, fn, className = '') {
+      const b = el('button', { type: 'button', className }, text);
+      ctx.on(b, 'click', fn);
+      return b;
+    },
+    after(ms, fn) {
+      run.timers.add(setTimeout(() => { if (active()) fn(); }, ms));
+    },
+    loop(fn) {
+      let last = null;
+      const tick = (now) => {
+        if (!active()) return;
+        run.frame = requestAnimationFrame(tick);
+        if (document.hidden) { last = null; return; }
+        const dt = last === null ? 0 : Math.min((now - last) / 1000, 0.05);
+        last = now;
+        fn(dt);
+      };
+      run.frame = requestAnimationFrame(tick);
+    },
+
+    canvas(w, h, label) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const canvas = el('canvas', { width: w * dpr, height: h * dpr });
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', label);
+      canvas.style.setProperty('--w', w);
+      canvas.style.setProperty('--h', h);
+      stage.append(canvas);
+      stage.classList.add('captures-touch');
+      const g = canvas.getContext('2d');
+      g.scale(dpr, dpr);
+      const toLocal = (e) => {
+        const r = canvas.getBoundingClientRect();
+        return { x: ((e.clientX - r.left) / r.width) * w, y: ((e.clientY - r.top) / r.height) * h };
+      };
+      return { canvas, g, toLocal };
+    },
+
+    // fn(key, event): key is up, down, left, right, action or the raw key. Return true if handled.
+    onKey(fn) {
+      ctx.on(window, 'keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('select')) return;
+        const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key] ?? e.key;
+        if (k === 'action' && e.target.closest?.('button, a')) return;
+        if (fn(k, e)) e.preventDefault();
+      });
+    },
+    // Live set of held key codes, for games with continuous movement.
+    heldKeys() {
+      const held = new Set();
+      ctx.on(window, 'keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('select')) return;
+        held.add(e.code);
+        if (e.code.startsWith('Arrow')) e.preventDefault();
+      });
+      ctx.on(window, 'keyup', (e) => held.delete(e.code));
+      ctx.on(window, 'blur', () => held.clear());
+      return held;
+    },
+    onSwipe(fn, { repeat = false } = {}) {
+      stage.classList.add('captures-touch');
+      let from = null;
+      ctx.on(stage, 'pointerdown', (e) => { from = { x: e.clientX, y: e.clientY }; });
+      ctx.on(window, 'pointermove', (e) => {
+        if (!from) return;
+        const dx = e.clientX - from.x;
+        const dy = e.clientY - from.y;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+        from = repeat ? { x: e.clientX, y: e.clientY } : null;
+        fn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+      });
+      for (const type of ['pointerup', 'pointercancel']) ctx.on(window, type, () => { from = null; });
+    },
+    // Arrow keys move focus around a grid of buttons. Pass a function if the active grid can change.
+    gridNav(grid, cols) {
+      ctx.onKey((k) => {
+        const cells = typeof grid === 'function' ? grid() : grid;
+        const step = { left: -1, right: 1, up: -cols, down: cols }[k];
+        if (!step) return false;
+        const at = cells.indexOf(document.activeElement);
+        const to = at + step;
+        if (at < 0) cells[0].focus();
+        else if (Math.abs(step) === 1 ? Math.floor(to / cols) === Math.floor(at / cols) : cells[to]) cells[to]?.focus();
+        return true;
+      });
+    },
+
+    // Drop-down setting that is remembered and restarts the game when changed.
+    option(name, label, choices, fallback) {
+      const store = `littlebox.option.${game.slug}.${name}`;
+      if (!selects.has(name)) {
+        const select = el('select', {}, ...choices.map(([value, text]) => el('option', { value }, text)));
+        let saved = null;
+        try { saved = localStorage.getItem(store); } catch { /* storage blocked */ }
+        select.value = choices.some(([value]) => value === saved) ? saved : fallback;
+        select.addEventListener('change', () => {
+          try { localStorage.setItem(store, select.value); } catch { /* storage blocked */ }
+          start();
+        });
+        options.append(el('label', {}, `${label} `, select));
+        selects.set(name, select);
+      }
+      return selects.get(name).value;
+    },
+
+    // Save a best score without ending the game.
+    record(score) {
+      const isBest = saveBest(game, score);
+      if (isBest) bestOut.textContent = bestText();
+      return isBest;
+    },
+    end({ title, detail = '', score, delay = 500 }) {
+      if (!active()) return;
+      run.ended = true;
+      cancelAnimationFrame(run.frame);
+      const isBest = ctx.record(score);
+      run.timers.add(setTimeout(() => {
+        if (run !== current()) return;
+        resultTitle.textContent = title;
+        resultDetail.textContent = isBest ? `${detail} That is a new best.` : detail;
+        result.hidden = false;
+        // Wait before taking focus so a held game key does not press the button.
+        run.timers.add(setTimeout(() => againBtn.focus({ preventScroll: true }), 400));
+      }, delay));
+    },
+  };
+  return ctx;
+}
+
+function current() { return run; }
+
+function start() {
+  if (run) {
+    run.abort.abort();
+    cancelAnimationFrame(run.frame);
+    run.timers.forEach(clearTimeout);
+  }
+  run = { abort: new AbortController(), timers: new Set(), frame: 0, ended: false };
+  result.hidden = true;
+  stage.replaceChildren();
+  stage.className = 'stage';
+  scoreOut.textContent = '0';
+  statusLine.textContent = '';
+  create(makeContext(run));
+}
+
+function restart() {
+  document.activeElement?.blur();
+  start();
+}
+restartBtn.addEventListener('click', restart);
+againBtn.addEventListener('click', restart);
+lookBtn.addEventListener('click', () => { result.hidden = true; restartBtn.focus(); });
+
+try {
+  ({ default: create } = await import(`./games/${game.slug}.js`));
+  start();
+} catch (error) {
+  console.error(error);
+  statusLine.textContent = 'This game did not load. Refresh the page to try again.';
+}

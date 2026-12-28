@@ -1,0 +1,73 @@
+import { el, pick } from '../dom.js';
+
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const winLine = (b) => LINES.find(([x, y, z]) => b[x] && b[x] === b[y] && b[x] === b[z]);
+const free = (b) => b.flatMap((v, i) => (v ? [] : [i]));
+let wins = 0;
+
+function rate(b, me, turn, depth) {
+  if (winLine(b)) return turn === me ? depth - 10 : 10 - depth; // the side that just moved won
+  const open = free(b);
+  if (!open.length) return 0;
+  const scores = open.map((i) => {
+    b[i] = turn;
+    const score = rate(b, me, turn === 'X' ? 'O' : 'X', depth + 1);
+    b[i] = '';
+    return score;
+  });
+  return turn === me ? Math.max(...scores) : Math.min(...scores);
+}
+
+export function chooseSquare(b, me, luck) {
+  const open = free(b);
+  if (Math.random() < luck) return pick(open);
+  const rated = open.map((i) => {
+    b[i] = me;
+    const score = rate(b, me, me === 'X' ? 'O' : 'X', 1);
+    b[i] = '';
+    return [score, i];
+  });
+  const top = Math.max(...rated.map(([s]) => s));
+  return pick(rated.filter(([s]) => s === top))[1];
+}
+
+export default function create(ctx) {
+  const mode = ctx.option('opponent', 'Opponent', [['easy', 'Easy computer'], ['medium', 'Medium computer'], ['hard', 'Unbeatable computer'], ['friend', 'Friend, same screen']], 'medium');
+  const luck = { easy: 0.7, medium: 0.25, hard: 0 }[mode];
+  const friend = mode === 'friend';
+  const b = Array(9).fill('');
+  let turn = 'X';
+
+  const cells = b.map((_, i) => ctx.button('', () => { if (!b[i] && (friend || turn === 'X')) mark(i); }));
+  const board = el('div', { className: 'grid ttt' }, ...cells);
+  board.style.setProperty('--cols', 3);
+  ctx.stage.append(board);
+  ctx.gridNav(cells, 3);
+  ctx.setScore(wins);
+
+  function mark(i) {
+    b[i] = turn;
+    render();
+    const line = winLine(b);
+    if (line) {
+      line.forEach((n) => cells[n].classList.add('win'));
+      const youWon = !friend && turn === 'X';
+      if (youWon) ctx.setScore(++wins);
+      ctx.end({ title: friend ? `${turn} wins` : youWon ? 'You win' : 'Computer wins', detail: 'Three in a row.', delay: 800 });
+      return;
+    }
+    if (!free(b).length) { ctx.end({ title: 'Draw', detail: 'Nobody got three in a row.', delay: 700 }); return; }
+    turn = turn === 'X' ? 'O' : 'X';
+    render();
+    if (!friend && turn === 'O') ctx.after(400, () => mark(chooseSquare(b, 'O', luck)));
+  }
+  function render() {
+    cells.forEach((cell, i) => {
+      cell.textContent = b[i];
+      cell.className = b[i].toLowerCase();
+      cell.setAttribute('aria-label', `Row ${Math.floor(i / 3) + 1}, column ${i % 3 + 1}, ${b[i] || 'empty'}`);
+    });
+    ctx.setStatus(friend ? `${turn} to play.` : turn === 'X' ? 'Your turn. You are X.' : 'The computer is thinking.');
+  }
+  render();
+}
