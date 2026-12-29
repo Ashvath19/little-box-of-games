@@ -45,27 +45,27 @@ export const GROUPS = [
     name: 'Board games',
     games: [
       {
-        slug: 'chess', name: 'Chess', color: '#1F7A5C', ink: W, better: null, unit: '', scoreLabel: 'Move',
+        slug: 'chess', online: true, name: 'Chess', color: '#1F7A5C', ink: W, better: null, unit: '', scoreLabel: 'Move',
         blurb: 'Play the computer at three strengths, or a friend.',
         how: 'Click a piece, then a marked square. Arrow keys and Enter also work. Pawns become queens at the far end.',
         touch: 'Tap a piece, then a marked square. Pawns become queens at the far end.',
         art: svg(`${grid(10, 2, (c, r) => ((c + r) % 2 ? '' : box(c * 20, 90 + r * 20, 20, 20, N)))}<path d="M76 100h50l-5-15c12-28 2-58-26-64l-3-11-10 15c-12 9-20 20-24 32l10 9 20-9c-4 14-12 20-12 43Z" fill="${W}"/>${disc(88, 39, 4, N)}`),
       },
       {
-        slug: 'tictactoe', name: 'Tic Tac Toe', color: '#F2A516', ink: N, better: null, unit: '', scoreLabel: 'Wins this visit',
+        slug: 'tictactoe', online: true, name: 'Tic Tac Toe', color: '#F2A516', ink: N, better: null, unit: '', scoreLabel: 'Wins this visit',
         blurb: 'Three in a row, against the computer or a friend.',
         how: 'Click a square, or use the arrow keys and Enter.', touch: 'Tap a square.',
         art: svg(`<path d="M80 14v102M120 14v102M44 48h112M44 82h112" stroke="${N}" stroke-width="7" stroke-linecap="round"/><path d="M52 20l18 18m0-18L52 38M91 56l18 18m0-18L91 74M130 90l18 18m0-18l-18 18" stroke="${R}" stroke-width="8" stroke-linecap="round"/><circle cx="139" cy="30" r="9" fill="none" stroke="${W}" stroke-width="7"/><circle cx="61" cy="99" r="9" fill="none" stroke="${W}" stroke-width="7"/>`),
       },
       {
-        slug: 'seabattle', name: 'Sea Battle', color: '#0B6673', ink: W, better: 'low', unit: ' shots', scoreLabel: 'Shots',
+        slug: 'seabattle', online: true, name: 'Sea Battle', color: '#0B6673', ink: W, better: 'low', unit: ' shots', scoreLabel: 'Shots',
         blurb: 'Hide your fleet and find theirs first.',
         how: 'Place your five ships, pressing R to turn them. Then click the enemy sea to fire.',
         touch: 'Place your five ships, then tap the enemy sea to fire.',
         art: svg(`<path d="M22 74h156l-20 30H44Z" fill="${N}"/>${box(70, 52, 60, 22, W)}${box(86, 30, 14, 22, R)}${box(106, 38, 12, 14, R)}${box(128, 60, 32, 6, W)}<path d="M0 112q12-12 25 0t25 0 25 0 25 0 25 0 25 0 25 0 25 0v18H0Z" fill="${Y}"/>`),
       },
       {
-        slug: 'four', name: 'Four in a Row', color: '#2F62C9', ink: W, better: null, unit: '', scoreLabel: 'Wins this visit',
+        slug: 'four', online: true, name: 'Four in a Row', color: '#2F62C9', ink: W, better: null, unit: '', scoreLabel: 'Wins this visit',
         blurb: 'Drop discs and line up four of them.',
         how: 'Click a column, or use the arrow keys and Enter.', touch: 'Tap a column.',
         art: svg(grid(5, 4, (c, r) => disc(36 + c * 32, 18 + r * 31, 12, c === 4 - r - 0 ? Y : (r === 3 && c < 4) || (r === 2 && c === 3) ? R : N))),

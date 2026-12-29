@@ -61,11 +61,18 @@ let wins = 0;
 export default function create(ctx) {
   const mode = ctx.option('opponent', 'Opponent', [['easy', 'Easy computer'], ['medium', 'Medium computer'], ['hard', 'Hard computer'], ['friend', 'Friend, same screen']], 'medium');
   const [depth, noise] = { easy: [1, 30], medium: [3, 8], hard: [6, 1] }[mode] ?? [];
-  const friend = mode === 'friend';
+  const { online } = ctx;
+  const friend = !online && mode === 'friend';
+  const me = online && !online.first ? 2 : 1;
+  const colour = me === 1 ? 'yellow' : 'red';
   const b = Array(COLS * ROWS).fill(0);
   let turn = 1;
 
-  const cells = b.map((_, i) => ctx.button('', () => { if (friend || turn === 1) drop(i % COLS); }));
+  const cells = b.map((_, i) => ctx.button('', () => {
+    if (!(friend || turn === me)) return;
+    if (!online) drop(i % COLS);
+    else if (!online.busy() && landing(b, i % COLS) >= 0) online.send(String(i % COLS));
+  }));
   const board = el('div', { className: 'grid four' }, ...cells);
   board.style.setProperty('--cols', COLS);
   cells.forEach((cell, i) => {
@@ -77,6 +84,10 @@ export default function create(ctx) {
   ctx.gridNav(cells, COLS);
   ctx.setScore(wins);
 
+  online?.receive((text, fromMe) => {
+    if (/^[0-6]$/.test(text) && fromMe === (turn === me)) drop(Number(text));
+  });
+
   function hint(col) { cells.forEach((cell, i) => cell.classList.toggle('hint', i % COLS === col)); }
   function drop(col) {
     const i = landing(b, col);
@@ -86,15 +97,15 @@ export default function create(ctx) {
     const line = winLine(b);
     if (line) {
       line.forEach((n) => cells[n].classList.add('win'));
-      const youWon = !friend && turn === 1;
+      const youWon = !friend && turn === me;
       if (youWon) ctx.setScore(++wins);
-      ctx.end({ title: friend ? `${turn === 1 ? 'Yellow' : 'Red'} wins` : youWon ? 'You win' : 'Computer wins', detail: 'Four in a row.', delay: 1000 });
+      ctx.end({ title: friend ? `${turn === 1 ? 'Yellow' : 'Red'} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Four in a row.', delay: 1000 });
       return;
     }
     if (b.every(Boolean)) { ctx.end({ title: 'Draw', detail: 'The board is full.', delay: 800 }); return; }
     turn = 3 - turn;
     render();
-    if (!friend && turn === 2) ctx.after(450, () => drop(chooseColumn(b, 2, depth, noise)));
+    if (!friend && !online && turn === 2) ctx.after(450, () => drop(chooseColumn(b, 2, depth, noise)));
   }
   function render() {
     cells.forEach((cell, i) => {
@@ -102,7 +113,7 @@ export default function create(ctx) {
       cell.classList.toggle('two', b[i] === 2);
       cell.setAttribute('aria-label', `Column ${i % COLS + 1}, row ${Math.floor(i / COLS) + 1}, ${['empty', 'yellow', 'red'][b[i]]}`);
     });
-    ctx.setStatus(friend ? `${turn === 1 ? 'Yellow' : 'Red'} to play.` : turn === 1 ? 'Your turn. You are yellow.' : 'The computer is thinking.');
+    ctx.setStatus(friend ? `${turn === 1 ? 'Yellow' : 'Red'} to play.` : turn === me ? `Your turn. You are ${colour}.` : online ? `Your friend's turn. You are ${colour}.` : 'The computer is thinking.');
   }
   render();
 }

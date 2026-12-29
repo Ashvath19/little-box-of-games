@@ -3,6 +3,8 @@ import { GAMES } from './games.js';
 import { el } from './dom.js';
 import { getBest, saveBest } from './scores.js';
 
+const roomCode = new URLSearchParams(location.hash.slice(1)).get('room');
+
 const game = GAMES.find((g) => g.slug === document.body.dataset.game);
 const KEYS = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
@@ -31,14 +33,17 @@ const result = el('div', { className: 'result', hidden: true }, resultTitle, res
   el('div', { className: 'row' }, againBtn, lookBtn));
 const restartBtn = el('button', { type: 'button' }, 'Restart');
 const options = el('div', { className: 'options' });
+const onlinePanel = el('section', { className: 'online', hidden: true });
+const inviteBtn = el('button', { type: 'button', hidden: !game.online || roomCode !== null }, 'Play a friend online');
 const scores = el('div', { className: 'scores' }, el('p', {}, `${game.scoreLabel ?? 'Score'} `, scoreOut));
 if (game.better) scores.append(el('p', {}, 'Best ', bestOut));
 
 document.querySelector('#game').append(
   el('header', { className: 'bar' }, el('a', { className: 'back', href: '../' }, 'All games'), el('h1', {}, game.name), scores),
+  onlinePanel,
   statusLine,
   el('div', { className: 'table' }, stage, result),
-  el('div', { className: 'controls' }, restartBtn, options),
+  el('div', { className: 'controls' }, restartBtn, options, inviteBtn),
   el('p', { className: 'how' }, game.how),
   el('p', { className: 'how-touch' }, game.touch),
 );
@@ -46,6 +51,8 @@ document.querySelector('#game').append(
 const selects = new Map();
 let run = null;
 let create = null;
+let session = null; // the online room, when there is one
+let round = 0;
 
 function makeContext(run) {
   const { signal } = run.abort;
@@ -55,6 +62,15 @@ function makeContext(run) {
     stage,
     reducedMotion,
     active,
+    // Set only in online games. Entries arrive in the same order for both players.
+    online: session && {
+      first: (session.seat === 0) === (round % 2 === 0), // players take turns to go first
+      key: `${roomCode}.${round}`,
+      busy: session.busy,
+      send: (text) => { if (active()) session.send(text); },
+      receive: (fn) => { run.receive = fn; }, // fn(text, fromMe)
+      idle: (fn) => { run.idle = fn; }, // fn() when every entry so far has been handled
+    },
     setScore: (value) => { scoreOut.textContent = String(value); },
     setStatus: (text) => { statusLine.textContent = text; },
 
@@ -152,6 +168,7 @@ function makeContext(run) {
 
     // Drop-down setting that is remembered and restarts the game when changed.
     option(name, label, choices, fallback) {
+      if (session) return fallback;
       const store = `littlebox.option.${game.slug}.${name}`;
       if (!selects.has(name)) {
         const select = el('select', {}, ...choices.map(([value, text]) => el('option', { value }, text)));
@@ -206,20 +223,106 @@ function start() {
   stage.className = 'stage';
   scoreOut.textContent = '0';
   statusLine.textContent = '';
-  create(makeContext(run));
+  run.ctx = makeContext(run);
+  create(run.ctx);
 }
 
 function restart() {
   document.activeElement?.blur();
   start();
 }
-restartBtn.addEventListener('click', restart);
-againBtn.addEventListener('click', restart);
+restartBtn.addEventListener('click', () => {
+  if (!session) restart();
+  else if (!run?.ended && confirm('Give up this game?')) session.send('resign');
+});
+againBtn.addEventListener('click', () => { if (session) session.send('new'); else restart(); });
 lookBtn.addEventListener('click', () => { result.hidden = true; restartBtn.focus(); });
+
+// Online games. The room code is in the part of the address after #, which is not sent to the web server.
+addEventListener('hashchange', () => location.reload());
+
+inviteBtn.addEventListener('click', async () => {
+  inviteBtn.disabled = true;
+  inviteBtn.textContent = 'Making a link';
+  try {
+    const { createRoom } = await import('./online.js');
+    location.hash = `room=${await createRoom(game.slug)}`; // hashchange reloads the page into the room
+  } catch (error) {
+    console.error(error);
+    statusLine.textContent = 'The link could not be made. Check your connection and try again.';
+    inviteBtn.disabled = false;
+    inviteBtn.textContent = 'Play a friend online';
+  }
+});
+
+async function goOnline() {
+  const message = el('p', {}, 'Connecting.');
+  message.setAttribute('role', 'status');
+  const link = el('input', { type: 'text', readOnly: true, value: location.href });
+  link.setAttribute('aria-label', 'Invite link');
+  link.addEventListener('focus', () => link.select());
+  const copy = el('button', { type: 'button' }, 'Copy link');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link.value); copy.textContent = 'Copied'; } catch { link.focus(); }
+  });
+  const share = el('button', { type: 'button', hidden: !navigator.share }, 'Share link');
+  share.addEventListener('click', () => navigator.share({ title: game.name, url: link.value }).catch(() => {}));
+  const invite = el('div', { className: 'row', hidden: true }, link, copy, share);
+  const leave = el('a', { href: location.pathname + location.search }, 'Leave online game');
+  onlinePanel.append(message, invite, leave);
+  onlinePanel.hidden = false;
+  stage.parentElement.hidden = true;
+  restartBtn.hidden = true;
+  restartBtn.textContent = 'Give up';
+
+  let friend = { joined: false, here: false }, connected = true, closed = false;
+  function show() {
+    if (!session || closed) return;
+    invite.hidden = friend.joined;
+    message.textContent = !connected ? 'Connection lost. Trying to reconnect.'
+      : !friend.joined ? 'Send this link to a friend. The game starts when they open it.'
+        : friend.here ? 'Playing online with a friend.'
+          : 'Your friend is not here right now. They can come back with the same link.';
+    if (friend.joined && !run) {
+      restartBtn.hidden = false;
+      stage.parentElement.hidden = false;
+      start();
+      session.listen();
+    }
+  }
+  try {
+    const { joinRoom, RoomError } = await import('./online.js');
+    try {
+      session = await joinRoom(game.slug, roomCode, {
+        friend: (now) => { friend = now; show(); },
+        connection: (now) => { connected = now; show(); },
+        entry(text, fromMe) {
+          if (text === 'new') {
+            if (run.ended) { round++; restart(); }
+          } else if (run.ended) { /* late entry */
+          } else if (text === 'resign') {
+            run.ctx.end({ title: fromMe ? 'You gave up' : 'You win', detail: fromMe ? 'Your friend wins this one.' : 'Your friend gave up.' });
+          } else run.receive?.(text, fromMe);
+        },
+        idle: () => { if (!run.ended) run.idle?.(); },
+        failed: () => { statusLine.textContent = 'That did not go through. Refresh the page to carry on.'; },
+        closed: () => { closed = true; message.textContent = 'This online game was closed.'; },
+      });
+      show();
+    } catch (error) {
+      if (!(error instanceof RoomError)) throw error;
+      message.textContent = error.message;
+    }
+  } catch (error) {
+    console.error(error);
+    message.textContent = 'The online game could not connect. Check your connection and refresh the page.';
+  }
+}
 
 try {
   ({ default: create } = await import(`./games/${game.slug}.js`));
-  start();
+  if (game.online && roomCode !== null) await goOnline();
+  else start();
 } catch (error) {
   console.error(error);
   statusLine.textContent = 'This game did not load. Refresh the page to try again.';

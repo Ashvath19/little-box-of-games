@@ -1,1 +1,6 @@
 .claude/
+.env*
+*.pem
+*.key
+*serviceAccount*.json
+*-adminsdk-*.json

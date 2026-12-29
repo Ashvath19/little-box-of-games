@@ -8,13 +8,16 @@ const squareName = (i) => `${'abcdefgh'[i % 8]}${8 - (i >> 3)}`;
 
 export default function create(ctx) {
   const mode = ctx.option('opponent', 'Opponent', [['easy', 'Easy computer'], ['medium', 'Medium computer'], ['hard', 'Hard computer'], ['friend', 'Friend, same screen']], 'easy');
-  const friend = mode === 'friend';
+  const { online } = ctx;
+  const friend = !online && mode === 'friend';
+  const white = !online || online.first; // the side you play
   let state = startPosition(), moves = legalMoves(state), chosen = -1, last = null, count = 1, thinking = false;
   const visits = new Map([[positionKey(state), 1]]);
   const history = [];
 
   const cells = Array.from({ length: 64 }, (_, i) => ctx.button('', () => click(i)));
-  const board = el('div', { className: 'grid chess' }, ...cells);
+  const shown = white ? cells : [...cells].reverse(); // your own side is at the bottom
+  const board = el('div', { className: 'grid chess' }, ...shown);
   board.style.setProperty('--cols', 8);
   const undo = ctx.button('Undo', () => {
     if (thinking || !history.length) return;
@@ -27,13 +30,23 @@ export default function create(ctx) {
     moves = legalMoves(state);
     render();
   });
+  undo.hidden = Boolean(online);
   ctx.stage.append(board, undo);
-  ctx.gridNav(cells, 8);
+  ctx.gridNav(shown, 8);
+  online?.receive((text, fromMe) => {
+    const [from, to] = text.split('-').map(Number);
+    const move = moves.find((m) => m.from === from && m.to === to && (!m.promo || m.promo === 'q'));
+    if (move && fromMe === (state.white === white)) commit(move);
+  });
 
   function click(i) {
-    if (thinking) return;
+    if (thinking || (online && (state.white !== white || online.busy()))) return;
     const move = moves.find((m) => m.from === chosen && m.to === i && (!m.promo || m.promo === 'q'));
-    if (move) { commit(move); return; }
+    if (move) {
+      if (online) online.send(`${move.from}-${move.to}`);
+      else commit(move);
+      return;
+    }
     const piece = state.b[i];
     chosen = i !== chosen && piece && (piece < 'a') === state.white ? i : -1;
     render();
@@ -48,7 +61,7 @@ export default function create(ctx) {
     moves = legalMoves(state);
     const key = positionKey(state);
     visits.set(key, (visits.get(key) ?? 0) + 1);
-    thinking = !friend && !state.white && moves.length > 0;
+    thinking = !friend && !online && !state.white && moves.length > 0;
     render();
     if (finished(key)) return;
     if (thinking) {
@@ -66,7 +79,7 @@ export default function create(ctx) {
     if (!moves.length) {
       if (!inCheck(state)) return draw('Stalemate. There is no legal move.');
       const whiteWon = !state.white;
-      const title = friend ? `${whiteWon ? 'White' : 'Black'} wins` : whiteWon ? 'You win' : 'Computer wins';
+      const title = friend ? `${whiteWon ? 'White' : 'Black'} wins` : whiteWon === white ? 'You win' : online ? 'Your friend wins' : 'Computer wins';
       ctx.end({ title, detail: `Checkmate on move ${count}.`, delay: 900 });
       return true;
     }
@@ -80,21 +93,21 @@ export default function create(ctx) {
     const check = inCheck(state);
     const targets = new Set(moves.filter((m) => m.from === chosen).map((m) => m.to));
     cells.forEach((cell, i) => {
-      const piece = state.b[i], white = piece && piece < 'a';
+      const piece = state.b[i], isWhite = piece && piece < 'a';
       cell.className = [
-        (i % 8 + (i >> 3)) % 2 && 'dark', piece && (white ? 'white' : 'black'),
+        (i % 8 + (i >> 3)) % 2 && 'dark', piece && (isWhite ? 'white' : 'black'),
         last && (last.from === i || last.to === i) && 'last',
         check && piece === (state.white ? 'K' : 'k') && 'check',
         i === chosen && 'chosen', targets.has(i) && 'target',
       ].filter(Boolean).join(' ');
       cell.textContent = piece ? `${GLYPH[piece.toLowerCase()]}\uFE0E` : ''; // FE0E asks for text, not emoji
-      const what = piece ? `${white ? 'white' : 'black'} ${NAME[piece.toLowerCase()]}` : 'empty';
+      const what = piece ? `${isWhite ? 'white' : 'black'} ${NAME[piece.toLowerCase()]}` : 'empty';
       cell.setAttribute('aria-label', `${squareName(i)}, ${what}${targets.has(i) ? ', can move here' : ''}`);
     });
     undo.disabled = !history.length || thinking;
     ctx.setScore(count);
     const side = state.white ? 'White' : 'Black';
-    ctx.setStatus((check && moves.length ? 'Check. ' : '') + (thinking ? 'The computer is thinking.' : friend ? `${side} to move.` : 'Your move. You are white.'));
+    ctx.setStatus((check && moves.length ? 'Check. ' : '') + (thinking ? 'The computer is thinking.' : friend ? `${side} to move.` : `${state.white === white ? 'Your move' : "Your friend's move"}. You are ${white ? 'white' : 'black'}.`));
   }
   render();
 }

@@ -34,16 +34,26 @@ export function chooseSquare(b, me, luck) {
 export default function create(ctx) {
   const mode = ctx.option('opponent', 'Opponent', [['easy', 'Easy computer'], ['medium', 'Medium computer'], ['hard', 'Unbeatable computer'], ['friend', 'Friend, same screen']], 'medium');
   const luck = { easy: 0.7, medium: 0.25, hard: 0 }[mode];
-  const friend = mode === 'friend';
+  const { online } = ctx;
+  const friend = !online && mode === 'friend';
+  const me = online && !online.first ? 'O' : 'X';
   const b = Array(9).fill('');
   let turn = 'X';
 
-  const cells = b.map((_, i) => ctx.button('', () => { if (!b[i] && (friend || turn === 'X')) mark(i); }));
+  const cells = b.map((_, i) => ctx.button('', () => {
+    if (b[i] || !(friend || turn === me)) return;
+    if (!online) mark(i);
+    else if (!online.busy()) online.send(String(i));
+  }));
   const board = el('div', { className: 'grid ttt' }, ...cells);
   board.style.setProperty('--cols', 3);
   ctx.stage.append(board);
   ctx.gridNav(cells, 3);
   ctx.setScore(wins);
+
+  online?.receive((text, fromMe) => {
+    if (/^[0-8]$/.test(text) && fromMe === (turn === me) && !b[text]) mark(Number(text));
+  });
 
   function mark(i) {
     b[i] = turn;
@@ -51,15 +61,15 @@ export default function create(ctx) {
     const line = winLine(b);
     if (line) {
       line.forEach((n) => cells[n].classList.add('win'));
-      const youWon = !friend && turn === 'X';
+      const youWon = !friend && turn === me;
       if (youWon) ctx.setScore(++wins);
-      ctx.end({ title: friend ? `${turn} wins` : youWon ? 'You win' : 'Computer wins', detail: 'Three in a row.', delay: 800 });
+      ctx.end({ title: friend ? `${turn} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Three in a row.', delay: 800 });
       return;
     }
     if (!free(b).length) { ctx.end({ title: 'Draw', detail: 'Nobody got three in a row.', delay: 700 }); return; }
     turn = turn === 'X' ? 'O' : 'X';
     render();
-    if (!friend && turn === 'O') ctx.after(400, () => mark(chooseSquare(b, 'O', luck)));
+    if (!friend && !online && turn === 'O') ctx.after(400, () => mark(chooseSquare(b, 'O', luck)));
   }
   function render() {
     cells.forEach((cell, i) => {
@@ -67,7 +77,7 @@ export default function create(ctx) {
       cell.className = b[i].toLowerCase();
       cell.setAttribute('aria-label', `Row ${Math.floor(i / 3) + 1}, column ${i % 3 + 1}, ${b[i] || 'empty'}`);
     });
-    ctx.setStatus(friend ? `${turn} to play.` : turn === 'X' ? 'Your turn. You are X.' : 'The computer is thinking.');
+    ctx.setStatus(friend ? `${turn} to play.` : turn === me ? `Your turn. You are ${me}.` : online ? `Your friend's turn. You are ${me}.` : 'The computer is thinking.');
   }
   render();
 }

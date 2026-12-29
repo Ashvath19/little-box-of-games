@@ -1,6 +1,7 @@
 import { el, pick } from '../dom.js';
 
 const N = 10;
+const UNKNOWN = 5;
 const FLEET = [['Carrier', 5], ['Battleship', 4], ['Cruiser', 3], ['Submarine', 3], ['Destroyer', 2]];
 
 export function shipCells(at, size, down) {
@@ -54,7 +55,9 @@ export default function create(ctx) {
   const level = ctx.option('level', 'Computer', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], 'medium');
   const skill = { easy: 0.35, medium: 0.75, hard: 1 }[level];
   let mine = newSea();
-  const theirs = randomSea();
+  const { online } = ctx;
+  // Online, the friend's ships stay in their browser. UNKNOWN marks a hit on a ship that is still afloat.
+  const theirs = online ? { ...newSea(), left: [...FLEET.map(([, size]) => size), 1] } : randomSea();
   let next = 0, down = false, hover = -1, phase = 'place', shots = 0;
 
   const makeGrid = (fn) => {
@@ -65,11 +68,14 @@ export default function create(ctx) {
   };
   const enemy = makeGrid(shoot);
   const own = makeGrid(put);
-  const enemySide = el('section', { className: 'sea', hidden: true }, el('h2', {}, 'Enemy sea'), enemy.grid);
+  const enemySide = el('section', { className: 'sea', hidden: true }, el('h2', {}, online ? "Your friend's sea" : 'Enemy sea'), enemy.grid);
   const ownSide = el('section', { className: 'sea' }, el('h2', {}, 'Your sea'), own.grid);
   const turnBtn = ctx.button('Turn ship', () => { down = !down; render(); });
   const randomBtn = ctx.button('Place them for me', () => { mine = randomSea(); next = FLEET.length; render(); });
-  const startBtn = ctx.button('Start battle', begin);
+  const startBtn = ctx.button('Start battle', () => {
+    if (!online) begin();
+    else if (!online.busy()) { saveFleet(); online.send('ready'); }
+  });
   const tools = el('div', { className: 'row' }, turnBtn, randomBtn, startBtn);
   ctx.stage.append(el('div', { className: 'seas' }, enemySide, ownSide), tools);
 
@@ -90,6 +96,78 @@ export default function create(ctx) {
     place(mine, next++, cells);
     render();
   }
+  // Online: 'ready', then 's:square' for a shot and 'r:square:hit:ship:start:down' for its result.
+  // The player who was shot at sends the result. Both sides act on the result, not on the shot.
+  const fleetKey = online && `littlebox.fleet.${online.key}`;
+  const ready = { me: false, friend: false };
+  let myTurn = online?.first, aimed = -1, owed = null, story = '';
+  function saveFleet() {
+    try { localStorage.setItem(fleetKey, JSON.stringify(mine.ship)); } catch { /* storage blocked */ }
+  }
+  function loadFleet() {
+    if (next >= FLEET.length) return; // still in memory
+    try {
+      const ship = JSON.parse(localStorage.getItem(fleetKey));
+      if (Array.isArray(ship) && ship.length === N * N) { mine.ship = ship; next = FLEET.length; }
+    } catch { /* storage blocked */ }
+  }
+  function sayTurn() {
+    ctx.setStatus(!ready.friend ? 'Your fleet is ready. Waiting for your friend to place their ships.'
+      : `${story}${myTurn ? 'Your turn. Fire at the sea.' : "Your friend's turn."}`);
+  }
+  function resultOf(i) {
+    const id = mine.ship[i];
+    if (id < 0) return `r:${i}:0:-1:0:0`;
+    const cells = mine.ship.flatMap((s, at) => (s === id ? [at] : []));
+    const sunk = cells.every((at) => at === i || mine.shot[at]);
+    return sunk ? `r:${i}:1:${id}:${cells[0]}:${cells[1] - cells[0] === N ? 1 : 0}` : `r:${i}:1:-1:0:0`;
+  }
+  online?.receive((text, fromMe) => {
+    if (text === 'ready') {
+      if (ready[fromMe ? 'me' : 'friend']) return;
+      ready[fromMe ? 'me' : 'friend'] = true;
+      if (fromMe) {
+        loadFleet();
+        saveFleet();
+        begin();
+        phase = 'wait';
+      }
+    } else if (/^s:\d{1,2}$/.test(text)) {
+      const i = Number(text.slice(2)), sea = fromMe ? theirs : mine;
+      if (!ready.me || !ready.friend || aimed >= 0 || fromMe !== myTurn || sea.shot[i]) return;
+      aimed = i;
+      if (!fromMe) owed = resultOf(i); // sent from idle, so a replay does not send it twice
+      return;
+    } else if (/^r(:-?\d{1,2}){5}$/.test(text)) {
+      const [i, hit, id, start, down] = text.split(':').slice(1).map(Number);
+      if (i !== aimed || fromMe === myTurn) return;
+      if (fromMe) fire(mine, i);
+      else {
+        const cells = FLEET[id] && theirs.left[id] > 0 ? shipCells(start, FLEET[id][1], down === 1) : null;
+        theirs.shot[i] = true;
+        if (hit) theirs.ship[i] = UNKNOWN;
+        if (cells?.includes(i) && cells.every((at) => theirs.ship[at] === UNKNOWN)) {
+          place(theirs, id, cells);
+          theirs.left[id] = 0;
+        }
+        ctx.setScore(++shots);
+      }
+      const sank = FLEET[id]?.[0].toLowerCase();
+      story = fromMe ? (sank ? `Your friend sank your ${sank}. ` : hit ? 'Your friend hit one of your ships. ' : 'Your friend missed. ')
+        : sank ? `You sank the ${sank}. ` : hit ? 'Hit. ' : 'Miss. ';
+      aimed = -1;
+      owed = null;
+      myTurn = !myTurn;
+    } else return;
+    if (!ready.me) return; // still placing ships
+    phase = ready.friend && myTurn ? 'you' : 'wait';
+    render();
+    sayTurn();
+    if (theirs.left.slice(0, FLEET.length).every((n) => n === 0)) ctx.end({ title: 'You win', detail: `You sank the whole fleet in ${shots} shots.`, delay: 900 });
+    else if (mine.left.every((n) => n === 0)) ctx.end({ title: 'Your friend wins', detail: 'Your last ship went down.', delay: 900 });
+  });
+  online?.idle(() => { if (owed && !online.busy()) online.send(owed); });
+
   function begin() {
     phase = 'you';
     tools.hidden = true;
@@ -100,6 +178,10 @@ export default function create(ctx) {
   }
   function shoot(i) {
     if (phase !== 'you' || theirs.shot[i]) return;
+    if (online) {
+      if (!online.busy() && aimed < 0) online.send(`s:${i}`);
+      return;
+    }
     const { hit, sunk } = fire(theirs, i);
     ctx.setScore(++shots);
     phase = 'computer';
