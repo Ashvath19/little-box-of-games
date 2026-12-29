@@ -129,6 +129,11 @@ export default function create(ctx) {
     return node;
   }
   function render(note = '') {
+    // Redrawing removes the focused button, so remember its place for people using a keyboard.
+    const focused = document.activeElement;
+    const inHand = [...handRow.children].indexOf(focused);
+    const onDeck = middle.contains(focused);
+    const extra = [picker, keepBtn].find((node) => node.contains(focused));
     rivalRow.replaceChildren(...names.slice(1).map((name, i) => el('span', { className: `rival ${turn === i + 1 ? 'turn' : ''}` }, `${name}: ${hands[i + 1].length} ${hands[i + 1].length === 1 ? 'card' : 'cards'}`)));
     const deckBtn = ctx.button('', clickDeck, 'card back lastcard-card');
     deckBtn.setAttribute('aria-label', 'Draw a card');
@@ -147,6 +152,11 @@ export default function create(ctx) {
     }));
     const prompt = choosing ? 'Pick a colour.' : turn === 0 && !drawn ? (handRow.querySelector('.playable') ? 'Your turn.' : 'Nothing fits, so draw a card.') : '';
     ctx.setStatus(`${note} ${prompt}`.trim());
+
+    let target = null;
+    if (inHand >= 0) target = choosing ? picker.querySelector('button') : [...handRow.children].at(Math.min(inHand, handRow.children.length - 1)) ?? deckBtn;
+    else if (onDeck || extra?.hidden) target = deckBtn;
+    target?.focus({ preventScroll: true });
   }
   render();
 }

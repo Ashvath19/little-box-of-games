@@ -89,6 +89,11 @@ export default function create(ctx) {
   const face = (card, from, at, fn) => dress(ctx.button('', fn), card, chosen?.from === from && at >= chosen.at ? 'chosen' : '');
 
   function render() {
+    // Redrawing removes the focused button, so remember its place for people using a keyboard.
+    const focused = document.activeElement;
+    const inTop = [...top.children].indexOf(focused);
+    const column = [...piles.children].indexOf(focused?.parentElement);
+    const row = column < 0 ? -1 : [...focused.parentElement.children].indexOf(focused);
     const stock = s.stock.length ? dress(ctx.button('', turnStock), null) : slot(s.waste.length ? '↻' : '', s.waste.length ? 'Turn the deck over' : 'Deck is empty', turnStock);
     if (s.stock.length) stock.setAttribute('aria-label', `Deck, ${s.stock.length} cards left`);
     const w = s.waste.length - 1;
@@ -105,6 +110,13 @@ export default function create(ctx) {
     undoBtn.disabled = !history.length || finishing;
     finishBtn.hidden = finishing || s.stock.length > 0 || s.waste.length > 1 || s.piles.some((pile) => pile.some((c) => !c.up));
     ctx.setScore(s.moves);
+
+    const isButton = (node) => (node?.tagName === 'BUTTON' ? node : null);
+    let target = null;
+    if (inTop >= 0) target = isButton(top.children[inTop]) ?? stock;
+    else if (column >= 0) target = isButton(piles.children[column].children[row]) ?? [...piles.children[column].querySelectorAll('button')].at(-1);
+    else if ((focused === undoBtn && undoBtn.disabled) || (focused === finishBtn && finishBtn.hidden)) target = stock;
+    target?.focus({ preventScroll: true });
   }
   render();
 }

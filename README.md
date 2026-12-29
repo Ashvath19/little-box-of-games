@@ -20,6 +20,6 @@ Run that from inside this folder, then open http://localhost:8200. Opening `inde
 
 Chess, Tic Tac Toe, Four in a Row and Sea Battle can be played online through an invite link. `js/online.js` keeps each game as a list of moves in Firebase Realtime Database, with anonymous sign-in.
 
-`database.rules.json` decides who can read and write. GitHub Pages does not apply it: after changing it, paste it into the Rules tab of the database in the Firebase console.
+`database.rules.json` decides who can read and write. Each player can have five rooms at once, tracked under `hosts`; making a sixth replaces their oldest. GitHub Pages does not apply it: after changing it, paste it into the Rules tab of the database in the Firebase console.
 
 To test without touching the real database, run the Firebase emulators for auth (port 9099) and database (port 9000), then add `?emulator` to a game's address on localhost.

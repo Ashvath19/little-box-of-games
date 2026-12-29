@@ -15,6 +15,7 @@ const CONFIG = {
 const DAY = 24 * 60 * 60 * 1000;
 const MINE = 'littlebox.rooms';
 const CODE = /^[a-z0-9]{10}$/;
+const SLOTS = ['s0', 's1', 's2', 's3', 's4']; // each player can have this many rooms at once
 
 // An error whose message can be shown to the player.
 export class RoomError extends Error {}
@@ -58,7 +59,18 @@ function myRooms() {
 export async function createRoom(game) {
   const { D, db, uid } = await soon(connect());
   const code = newCode();
-  await soon(D.set(D.ref(db, `rooms/${code}`), { game, host: uid, created: D.serverTimestamp() }));
+  const room = { game, host: uid, created: D.serverTimestamp() };
+  // null means the database still has the older rules, which know nothing about slots.
+  const slots = await soon(D.get(D.ref(db, `hosts/${uid}`))).then((s) => s.val() ?? {}, () => null);
+  if (!slots) await soon(D.set(D.ref(db, `rooms/${code}`), room));
+  else {
+    // Use a free slot. If all are taken, the oldest room makes way for the new one.
+    const madeAt = (slot) => (slots[slot] ? myRooms().find((r) => r.code === slots[slot])?.at ?? 1 : 0);
+    const slot = SLOTS.reduce((a, b) => (madeAt(b) < madeAt(a) ? b : a));
+    const changes = { [`rooms/${code}`]: { ...room, slot }, [`hosts/${uid}/${slot}`]: code };
+    if (slots[slot]) changes[`rooms/${slots[slot]}`] = null;
+    await soon(D.update(D.ref(db), changes));
+  }
   const old = myRooms().filter((r) => !(Date.now() - r.at < DAY));
   const keep = myRooms().filter((r) => Date.now() - r.at < DAY);
   try { localStorage.setItem(MINE, JSON.stringify([...keep, { code, at: Date.now() }])); } catch { /* storage blocked */ }
