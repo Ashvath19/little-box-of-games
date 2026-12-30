@@ -1,4 +1,5 @@
 import { el, shuffle } from '../dom.js';
+import { animate, fly } from '../motion.js';
 
 const COLORS = ['red', 'yellow', 'green', 'blue'];
 const LABEL = { skip: '⊘', reverse: '⇄', draw2: '+2', wild: '★', wild4: '+4' };
@@ -29,6 +30,9 @@ export default function create(ctx) {
   const hands = names.map(() => deck.splice(-7));
   const pile = [deck.splice(deck.findIndex((c) => /^\d$/.test(c.value)), 1)[0]]; // start on a number
   let color = pile[0].color, turn = 0, way = 1, drawn = null, choosing = null;
+  let nodes = new Map(); // the button for each card in your hand
+  let shownTop = null, shownColor = color, player = 0, started = false;
+  const shownCounts = names.map(() => 7);
 
   const rivalRow = el('div', { className: 'rivals' });
   const middle = el('div', { className: 'row' });
@@ -55,6 +59,7 @@ export default function create(ctx) {
   function playCard(who, card, chosenColor) {
     hands[who].splice(hands[who].indexOf(card), 1);
     pile.push(card);
+    player = who;
     color = isWild(card) ? chosenColor : card.color;
     drawn = null;
     let note = `${names[who]} played ${spoken(card)}${isWild(card) ? ` and chose ${color}` : ''}.`;
@@ -62,7 +67,7 @@ export default function create(ctx) {
       turn = -1;
       render(note);
       if (who === 0) ctx.setScore(++wins);
-      ctx.end({ title: who === 0 ? 'You win' : `${names[who]} wins`, detail: who === 0 ? 'Your hand is empty.' : `You had ${hands[0].length} ${hands[0].length === 1 ? 'card' : 'cards'} left.`, delay: 900 });
+      ctx.end({ title: who === 0 ? 'You win' : `${names[who]} wins`, detail: who === 0 ? 'Your hand is empty.' : `You had ${hands[0].length} ${hands[0].length === 1 ? 'card' : 'cards'} left.`, won: who === 0, delay: 1100 });
       return;
     }
     let steps = 1;
@@ -130,6 +135,7 @@ export default function create(ctx) {
   }
   function render(note = '') {
     // Redrawing removes the focused button, so remember its place for people using a keyboard.
+    const places = new Map([...nodes].map(([card, node]) => [card, node.getBoundingClientRect()]));
     const focused = document.activeElement;
     const inHand = [...handRow.children].indexOf(focused);
     const onDeck = middle.contains(focused);
@@ -139,17 +145,40 @@ export default function create(ctx) {
     deckBtn.setAttribute('aria-label', 'Draw a card');
     const top = dress(el('div'), pile.at(-1), color); // a played wild shows the chosen colour
     top.setAttribute('role', 'img');
-    middle.replaceChildren(deckBtn, top, el('span', {}, `Colour: ${color}`));
+    const spot = el('div', { className: 'spot' }, top);
+    const landed = shownTop && shownTop !== pile.at(-1);
+    if (landed) { // keep the covered card in view while the new one flies in
+      const under = dress(el('div'), shownTop, shownColor);
+      under.setAttribute('aria-hidden', 'true');
+      spot.prepend(under);
+    }
+    middle.replaceChildren(deckBtn, spot, el('span', {}, `Colour: ${color}`));
     picker.hidden = !choosing;
     keepBtn.hidden = !drawn || !!choosing;
     const order = [...COLORS, 'wild'];
     const sorted = [...hands[0]].sort((a, b) => order.indexOf(a.color) - order.indexOf(b.color) || a.value.localeCompare(b.value));
+    nodes = new Map();
     handRow.replaceChildren(...sorted.map((card) => {
       const ok = turn === 0 && !choosing && (!drawn || card === drawn) && canPlay(card, pile.at(-1), color, hands[0]);
       const node = dress(ctx.button('', () => clickCard(card), ok || card === choosing ? 'playable' : ''), card);
       node.setAttribute('aria-disabled', String(!ok));
+      nodes.set(card, node);
       return node;
     }));
+    const deckPlace = deckBtn.getBoundingClientRect();
+    if (landed) fly(top, places.get(pile.at(-1)) ?? rivalRow.children[player - 1]?.getBoundingClientRect(), { duration: 320, turn: player > 0 });
+    let fresh = 0;
+    for (const [card, node] of nodes) {
+      if (places.has(card)) fly(node, places.get(card), { duration: 200 });
+      else fly(node, deckPlace, { duration: 300, delay: fresh++ * (started ? 120 : 70), turn: true });
+    }
+    names.slice(1).forEach((_, i) => {
+      if (hands[i + 1].length !== shownCounts[i + 1]) animate(rivalRow.children[i], [{ scale: 1.25 }, { scale: 1 }], { duration: 300 });
+      shownCounts[i + 1] = hands[i + 1].length;
+    });
+    shownTop = pile.at(-1);
+    shownColor = color;
+    started = true;
     const prompt = choosing ? 'Pick a colour.' : turn === 0 && !drawn ? (handRow.querySelector('.playable') ? 'Your turn.' : 'Nothing fits, so draw a card.') : '';
     ctx.setStatus(`${note} ${prompt}`.trim());
 

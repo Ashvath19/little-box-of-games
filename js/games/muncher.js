@@ -1,3 +1,5 @@
+import { createEffects } from '../effects.js';
+
 // # wall, . dot, o power dot, - ghost door, P start
 export const MAZE = [
   '###################',
@@ -38,7 +40,10 @@ const tile = (x, y) => MAZE[y]?.[wrap(x)] ?? '#';
 export default function create(ctx) {
   const { g } = ctx.canvas(COLS * T, ROWS * T, 'Maze with dots and ghosts');
   let level = 1, lives = 3, score = 0, dots = new Set(), power = 0, chain = 0, clock = 0, pause = 0;
-  let player, ghosts, want = null;
+  let player, ghosts, want = null, time = 0;
+  let dying = 0, clearing = 0; // seconds left of the caught and level-clear animations
+  const fx = createEffects(ctx.reducedMotion);
+  const mid = (v) => (v + 0.5) * T;
 
   function fillDots() {
     dots = new Set();
@@ -128,7 +133,11 @@ export default function create(ctx) {
       power = Math.max(2.5, 7 - level * 0.7);
       chain = 0;
       ghosts.forEach((gh) => { if (gh.mode !== 'eyes') gh.scared = true; });
-    } else score += 10;
+      fx.burst(mid(player.x), mid(player.y), '#FFE9A8', { count: 16, speed: 190 });
+    } else {
+      score += 10;
+      fx.burst(mid(player.x), mid(player.y), '#FFE9A8', { count: 3, speed: 60, size: 3, life: 0.3 });
+    }
     ctx.setScore(score);
   }
 
@@ -138,6 +147,18 @@ export default function create(ctx) {
   };
 
   function update(dt) {
+    if (dying > 0) {
+      dying -= dt;
+      if (dying > 0) return;
+      if (lives) placeAll('Caught.');
+      else { dying = 0.001; ctx.end({ title: 'Caught', detail: `You scored ${score} and reached level ${level}.`, score }); }
+      return;
+    }
+    if (clearing > 0) {
+      clearing -= dt;
+      if (clearing <= 0) { level++; fillDots(); placeAll(`Level ${level}.`); }
+      return;
+    }
     if (pause > 0) { pause -= dt; return; }
     if (!want && !player.dir) return; // wait for the first move
     clock += dt;
@@ -157,9 +178,7 @@ export default function create(ctx) {
     }, eat);
     if (player.dir) player.face = player.dir;
     if (!dots.size) {
-      level++;
-      fillDots();
-      placeAll(`Level ${level}.`);
+      clearing = 1.2;
       return;
     }
     ghosts.forEach((ghost, i) => {
@@ -177,21 +196,27 @@ export default function create(ctx) {
       if (ghost.scared) {
         ghost.mode = 'eyes';
         ghost.scared = false;
-        score += 200 * 2 ** chain++;
+        const worth = 200 * 2 ** chain++;
+        score += worth;
+        fx.text(mid(gx), mid(gy), worth, '#fff', 16);
+        fx.burst(mid(gx), mid(gy), '#6B8BFF', { count: 18, speed: 180 });
         ctx.setScore(score);
       } else {
-        if (--lives) placeAll('Caught.');
-        else ctx.end({ title: 'Caught', detail: `You scored ${score} and reached level ${level}.`, score });
+        lives--;
+        dying = 1.1;
+        fx.shake(6);
         return;
       }
     }
   }
 
   function draw() {
+    fx.begin(g);
+    const flash = clearing > 0 && Math.floor(clearing * 6) % 2 === 0;
     g.fillStyle = '#0E1330'; g.fillRect(0, 0, COLS * T, ROWS * T);
     MAZE.forEach((row, y) => [...row].forEach((c, x) => {
       if (c === '#') {
-        g.fillStyle = '#4A62C9';
+        g.fillStyle = flash ? '#FFFFFF' : '#4A62C9';
         g.fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
         // Join neighbouring walls into one shape.
         if (row[x + 1] === '#') g.fillRect(x * T + T - 2, y * T + 1, 4, T - 2);
@@ -201,24 +226,26 @@ export default function create(ctx) {
     g.fillStyle = '#FFE9A8';
     for (const spot of dots) {
       const [x, y] = spot.split(',').map(Number);
-      g.beginPath(); g.arc((x + 0.5) * T, (y + 0.5) * T, tile(x, y) === 'o' ? 7 : 2.6, 0, 7); g.fill();
+      g.beginPath(); g.arc((x + 0.5) * T, (y + 0.5) * T, tile(x, y) === 'o' ? 6.6 + Math.sin(time * 6) * 1.4 : 2.6, 0, 7); g.fill();
     }
     const [px, py] = place(player);
-    const angle = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }[player.face];
-    const mouth = player.dir ? 0.08 + Math.abs(Math.sin(clock * 14)) * 0.62 : 0.35;
+    const gone = 1 - dying / 1.1; // while caught, the mouth opens until nothing is left
+    const angle = dying ? -Math.PI / 2 : { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }[player.face];
+    const mouth = dying ? 0.35 + gone * (Math.PI - 0.35) : player.dir ? 0.08 + Math.abs(Math.sin(clock * 14)) * 0.62 : 0.35;
     g.fillStyle = '#FFD34E';
     g.beginPath();
     g.moveTo((px + 0.5) * T, (py + 0.5) * T);
     g.arc((px + 0.5) * T, (py + 0.5) * T, T * 0.46, angle + mouth, angle - mouth + Math.PI * 2);
     g.fill();
-    for (const ghost of ghosts) {
+    for (const ghost of dying && gone > 0.25 || clearing ? [] : ghosts) {
       const [gx, gy] = place(ghost).map((v) => (v + 0.5) * T);
       if (ghost.mode !== 'eyes') {
         const ending = power < 2 && Math.floor(power * 5) % 2 === 0;
         g.fillStyle = ghost.scared ? (ending ? '#fff' : '#6B8BFF') : ghost.color;
         g.beginPath();
         g.arc(gx, gy - 1, 10, Math.PI, 0);
-        g.lineTo(gx + 10, gy + 10); g.lineTo(gx + 5, gy + 6); g.lineTo(gx, gy + 10); g.lineTo(gx - 5, gy + 6); g.lineTo(gx - 10, gy + 10);
+        const skirt = Math.floor(time * 8) % 2 ? 4 : 0; // the hem swaps between two shapes
+        [10, 5, 0, -5, -10].forEach((x, n) => g.lineTo(gx + x, gy + (n % 2 ? 6 + skirt : 10 - skirt)));
         g.fill();
       }
       const [dx, dy] = DIRS[ghost.last];
@@ -227,9 +254,10 @@ export default function create(ctx) {
         g.fillStyle = '#1C2454'; g.beginPath(); g.arc(gx + side + dx * 1.4, gy - 2 + dy * 1.4, 1.8, 0, 7); g.fill();
       }
     }
+    fx.draw(g);
   }
 
   fillDots();
   placeAll('Pick a direction to start.');
-  ctx.loop((dt) => { update(dt); draw(); });
+  ctx.loop((dt) => { time += dt; fx.update(dt); update(dt); draw(); }, (dt) => { fx.update(dt); draw(); });
 }

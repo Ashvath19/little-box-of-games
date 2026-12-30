@@ -1,4 +1,5 @@
 import { el, shuffle } from '../dom.js';
+import { animate, pop, shake } from '../motion.js';
 
 const N = 9, MINES = 10;
 const around = (i) => {
@@ -14,6 +15,7 @@ const around = (i) => {
 export default function create(ctx) {
   const open = new Set(), flags = new Set();
   let mines = null, start = 0, flagMode = false, boom = -1, over = false;
+  const looks = Array(N * N).fill('');
   const cells = Array.from({ length: N * N }, (_, i) => ctx.button('', () => (flagMode ? flag(i) : dig(i))));
   const board = el('div', { className: 'grid mines' }, ...cells);
   board.style.setProperty('--cols', N);
@@ -61,20 +63,34 @@ export default function create(ctx) {
       if (count(n) === 0) queue.push(...around(n));
     }
     over = boom >= 0 || open.size === N * N - MINES;
-    render();
-    if (boom >= 0) ctx.end({ title: 'Boom', detail: 'You opened a mine.', delay: 900 });
+    render(i);
+    if (boom >= 0) {
+      shake(board);
+      ctx.end({ title: 'Boom', detail: 'You opened a mine.', delay: 1200 });
+    }
     else if (over) {
       const time = Math.max(1, seconds());
       ctx.setScore(time);
-      ctx.end({ title: 'Field cleared', detail: `It took you ${time} seconds.`, score: time, delay: 700 });
+      ctx.end({ title: 'Field cleared', detail: `It took you ${time} seconds.`, score: time, won: true, delay: 900 });
     }
   }
-  function render() {
+  // Squares open in a ripple that starts at the square you picked.
+  function render(from = 0) {
     cells.forEach((cell, i) => {
       const near = open.has(i) ? count(i) : 0;
       const shown = over && mines.has(i);
       cell.className = open.has(i) ? `open n${near}` : i === boom ? 'boom' : '';
-      cell.textContent = shown ? '💣' : open.has(i) ? near || '' : flags.has(i) ? '🚩' : '';
+      const sign = shown ? '💣' : open.has(i) ? String(near || '') : flags.has(i) ? '🚩' : '';
+      const look = `${cell.className}/${sign}`;
+      if (look !== looks[i]) {
+        const wait = Math.hypot(i % N - from % N, Math.floor(i / N) - Math.floor(from / N)) * (shown ? 70 : 32);
+        const mark = el('span', {}, sign);
+        cell.replaceChildren(mark);
+        if (open.has(i)) animate(cell, [{ backgroundColor: '#B9C0E8', color: 'transparent', scale: 0.8 }, { scale: 1 }], { duration: 180, delay: wait, fill: 'backwards' });
+        else if (sign === '🚩') animate(mark, [{ translate: '0 -90%', scale: 1.5 }, { translate: '0 0', scale: 1 }], { easing: 'cubic-bezier(.3,1.6,.6,1)' });
+        else if (sign) pop(mark, wait);
+        looks[i] = look;
+      }
       const what = shown ? 'mine' : open.has(i) ? `${near} nearby` : flags.has(i) ? 'flagged' : 'closed';
       cell.setAttribute('aria-label', `Row ${Math.floor(i / N) + 1}, column ${i % N + 1}, ${what}`);
     });

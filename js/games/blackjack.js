@@ -1,5 +1,6 @@
 import { el } from '../dom.js';
-import { newDeck, cardView } from '../cards.js';
+import { newDeck, cardView, dress } from '../cards.js';
+import { flip, fly, hop } from '../motion.js';
 
 export function handValue(hand) {
   let total = hand.reduce((sum, c) => sum + Math.min(c.rank, 10), 0);
@@ -15,6 +16,7 @@ export default function create(ctx) {
   const yourHand = el('div', { className: 'hand' });
   const dealerNote = el('p');
   const yourNote = el('p');
+  let holeHidden = false;
   const bets = el('div', { className: 'row' });
   const betButtons = [10, 25, 50].map((n) => ctx.button(`Bet ${n}`, () => deal(n)));
   const allIn = ctx.button('Bet everything', () => deal(chips));
@@ -33,9 +35,11 @@ export default function create(ctx) {
     you = [deck.pop(), deck.pop()];
     dealer = [deck.pop(), deck.pop()];
     phase = 'play';
+    dealerHand.replaceChildren();
+    yourHand.replaceChildren();
     render();
     ctx.setStatus(`You bet ${bet}.`);
-    if (natural(you) || natural(dealer)) settle();
+    if (natural(you) || natural(dealer)) { phase = 'wait'; ctx.after(ctx.reducedMotion ? 0 : 800, settle); } // let the cards land
     else hitBtn.focus({ preventScroll: true });
   }
   function hit() {
@@ -81,13 +85,31 @@ export default function create(ctx) {
     render();
     const outcome = paid > bet ? ` You win ${paid - bet}.` : paid === 0 ? ` You lose ${bet}.` : '';
     ctx.setStatus(text + outcome);
+    if (paid > bet) [...yourHand.children].forEach((card, i) => hop(card, 350 + i * 80));
     if (chips > 100) ctx.record(chips);
     if (chips === 0) ctx.end({ title: 'Out of chips', detail: text, delay: 1300 });
   }
+  // New cards slide in from the top right corner of the table, one after the other.
+  function dealIn(hand, cards, order) {
+    const table = ctx.stage.getBoundingClientRect();
+    const before = hand.children.length;
+    const added = cards.slice(before).map((card) => cardView(card));
+    hand.append(...added);
+    added.forEach((card, i) => {
+      const { width, height } = card.getBoundingClientRect();
+      const delay = before ? 0 : (i * 2 + order) * 130;
+      fly(card, new DOMRect(table.right - width, table.top, width, height), { duration: 320, delay, turn: true });
+    });
+  }
   function render() {
     const hidden = phase === 'play';
-    dealerHand.replaceChildren(...dealer.map((c, i) => cardView(hidden && i === 1 ? null : c)));
-    yourHand.replaceChildren(...you.map((c) => cardView(c)));
+    if (holeHidden && !hidden) { // the dealer turns the second card up
+      const hole = dealerHand.children[1], card = dealer[1];
+      flip(hole, () => dress(hole, card));
+    }
+    dealIn(yourHand, you, 0);
+    dealIn(dealerHand, dealer.map((c, i) => (hidden && i === 1 ? null : c)), 1);
+    holeHidden = hidden;
     dealerNote.textContent = dealer.length ? `Dealer: ${handValue(hidden ? dealer.slice(0, 1) : dealer)}` : 'Dealer';
     yourNote.textContent = you.length ? `You: ${handValue(you)}` : 'You';
     bets.hidden = phase !== 'bet';

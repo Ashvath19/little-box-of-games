@@ -1,4 +1,5 @@
 import { el } from '../dom.js';
+import { fly } from '../motion.js';
 import { newDeck, dress, isRed, suitSign } from '../cards.js';
 
 export function dealTable() {
@@ -23,6 +24,7 @@ export default function create(ctx) {
   });
   const finishBtn = ctx.button('Finish it for me', () => { finishing = true; finishStep(); });
   let finishing = false;
+  let wasteShown = -1; // how many cards the waste pile had when it was last drawn
   ctx.stage.append(el('div', { className: 'klondike' }, top, piles), el('div', { className: 'row' }, undoBtn, finishBtn));
 
   function change(fn) {
@@ -33,7 +35,7 @@ export default function create(ctx) {
     for (const pile of s.piles) if (pile.length) pile.at(-1).up = true;
     render();
     if (s.suits.every((suit) => suit.length === 13)) {
-      ctx.end({ title: 'Solved', detail: `You sorted the deck in ${s.moves} moves.`, score: s.moves });
+      ctx.end({ title: 'Solved', detail: `You sorted the deck in ${s.moves} moves.`, score: s.moves, won: true, delay: 900 });
     }
   }
   const moveTo = (target) => change(((from, at) => () => target.push(...from.splice(at)))(chosen.from, chosen.at));
@@ -74,7 +76,7 @@ export default function create(ctx) {
       if (card && fitsSuit(card, s)) {
         chosen = { from, at: from.length - 1 };
         moveTo(s.suits[card.suit]);
-        ctx.after(70, finishStep);
+        ctx.after(110, finishStep);
         return;
       }
     }
@@ -86,10 +88,28 @@ export default function create(ctx) {
     b.setAttribute('aria-label', label);
     return b;
   }
-  const face = (card, from, at, fn) => dress(ctx.button('', fn), card, chosen?.from === from && at >= chosen.at ? 'chosen' : '');
+  const tag = (node, card) => { // lets the next redraw see where each card came from
+    node.dataset.card = `${card.suit}-${card.rank}`;
+    node.dataset.up = card.up === false ? '' : 'up';
+    return node;
+  };
+  const face = (card, from, at, fn) => tag(dress(ctx.button('', fn), card, chosen?.from === from && at >= chosen.at ? 'chosen' : ''), { ...card, up: true });
+  const cardsOnTable = () => [...top.querySelectorAll('[data-card]'), ...piles.querySelectorAll('[data-card]')];
+  function moveCards(before, deckPlace) {
+    const drew = s.waste.length > wasteShown && s.waste.length ? top.children[1] : null;
+    cardsOnTable().forEach((node, i) => {
+      const old = before.get(node.dataset.card);
+      if (wasteShown < 0) fly(node, top.children[0].getBoundingClientRect(), { duration: 300, delay: i * 28 });
+      else if (old) fly(node, old.place, { turn: old.up !== node.dataset.up });
+      else if (node === drew) fly(node, deckPlace, { turn: true });
+    });
+    wasteShown = s.waste.length;
+  }
 
   function render() {
     // Redrawing removes the focused button, so remember its place for people using a keyboard.
+    const before = new Map(cardsOnTable().map((node) => [node.dataset.card, { place: node.getBoundingClientRect(), up: node.dataset.up }]));
+    const deckPlace = top.firstElementChild?.getBoundingClientRect();
     const focused = document.activeElement;
     const inTop = [...top.children].indexOf(focused);
     const column = [...piles.children].indexOf(focused?.parentElement);
@@ -103,10 +123,11 @@ export default function create(ctx) {
       : slot(suitSign(i), `Empty ${['spades', 'hearts', 'clubs', 'diamonds'][i]} pile`, () => clickSuit(i)))));
     piles.replaceChildren(...s.piles.map((pile, i) => el('div', { className: 'pile' }, ...(pile.length
       ? pile.map((card, at) => {
-        if (!card.up) { const back = dress(el('div'), null); back.setAttribute('role', 'img'); return back; }
+        if (!card.up) { const back = tag(dress(el('div'), null), card); back.setAttribute('role', 'img'); return back; }
         return face(card, pile, at, () => clickCard(pile, at));
       })
       : [slot('K', `Empty column ${i + 1}, takes a king`, () => { if (!finishing && chosen && fitsPile(chosen.from[chosen.at], pile)) moveTo(pile); })]))));
+    moveCards(before, deckPlace);
     undoBtn.disabled = !history.length || finishing;
     finishBtn.hidden = finishing || s.stock.length > 0 || s.waste.length > 1 || s.piles.some((pile) => pile.some((c) => !c.up));
     ctx.setScore(s.moves);

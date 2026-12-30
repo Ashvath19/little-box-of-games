@@ -1,4 +1,5 @@
 import { el } from '../dom.js';
+import { animate, hop } from '../motion.js';
 
 const COLS = 7, ROWS = 6;
 // Every possible line of four, as board positions.
@@ -89,28 +90,41 @@ export default function create(ctx) {
   });
 
   function hint(col) { cells.forEach((cell, i) => cell.classList.toggle('hint', i % COLS === col)); }
+  // The disc is drawn in every hole it passes, and each hole hides what is outside it.
+  function dropDisc(i, side) {
+    const col = i % COLS, row = Math.floor(i / COLS);
+    const pitch = cells[COLS].getBoundingClientRect().top - cells[0].getBoundingClientRect().top;
+    for (let y = 0; y <= row; y++) {
+      const disc = el('span', { className: `disc ${side === 1 ? 'one' : 'two'}` });
+      cells[y * COLS + col].append(disc);
+      const at = (rows, easing, offset) => ({ translate: `0 ${(rows - y) * pitch}px`, easing, offset });
+      const fall = animate(disc, [at(-1, 'cubic-bezier(.45,0,.9,.6)', 0), at(row, 'ease-out', 0.7), at(row - 0.22, 'ease-in', 0.85), at(row, 'linear', 1)], { duration: 260 + row * 60, easing: 'linear' });
+      if (y === row) continue;
+      if (fall) fall.onfinish = () => disc.remove(); else disc.remove();
+    }
+  }
   function drop(col) {
     const i = landing(b, col);
     if (i < 0) return;
     b[i] = turn;
+    dropDisc(i, turn);
     render();
     const line = winLine(b);
     if (line) {
-      line.forEach((n) => cells[n].classList.add('win'));
+      line.forEach((n, at) => { cells[n].classList.add('win'); hop(cells[n], 650 + at * 80); });
       const youWon = !friend && turn === me;
       if (youWon) ctx.setScore(++wins);
-      ctx.end({ title: friend ? `${turn === 1 ? 'Yellow' : 'Red'} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Four in a row.', delay: 1000 });
+      ctx.end({ title: friend ? `${turn === 1 ? 'Yellow' : 'Red'} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Four in a row.', won: youWon, delay: 1400 });
       return;
     }
     if (b.every(Boolean)) { ctx.end({ title: 'Draw', detail: 'The board is full.', delay: 800 }); return; }
     turn = 3 - turn;
     render();
-    if (!friend && !online && turn === 2) ctx.after(450, () => drop(chooseColumn(b, 2, depth, noise)));
+    if (!friend && !online && turn === 2) ctx.after(700, () => drop(chooseColumn(b, 2, depth, noise)));
   }
   function render() {
     cells.forEach((cell, i) => {
-      cell.classList.toggle('one', b[i] === 1);
-      cell.classList.toggle('two', b[i] === 2);
+      cell.classList.toggle('full', b[i] > 0);
       cell.setAttribute('aria-label', `Column ${i % COLS + 1}, row ${Math.floor(i / COLS) + 1}, ${['empty', 'yellow', 'red'][b[i]]}`);
     });
     ctx.setStatus(friend ? `${turn === 1 ? 'Yellow' : 'Red'} to play.` : turn === me ? `Your turn. You are ${colour}.` : online ? `Your friend's turn. You are ${colour}.` : 'The computer is thinking.');

@@ -2,6 +2,7 @@
 import { GAMES } from './games.js';
 import { el } from './dom.js';
 import { getBest, saveBest } from './scores.js';
+import { animate, confetti } from './motion.js';
 
 const roomCode = new URLSearchParams(location.hash.slice(1)).get('room');
 
@@ -71,7 +72,12 @@ function makeContext(run) {
       receive: (fn) => { run.receive = fn; }, // fn(text, fromMe)
       idle: (fn) => { run.idle = fn; }, // fn() when every entry so far has been handled
     },
-    setScore: (value) => { scoreOut.textContent = String(value); },
+    setScore: (value) => {
+      const text = String(value);
+      if (text === scoreOut.textContent) return;
+      scoreOut.textContent = text;
+      if (game.better === 'high') animate(scoreOut, [{ scale: 1.5 }, { scale: 1 }]);
+    },
     setStatus: (text) => { statusLine.textContent = text; },
 
     // Listener that is removed on restart and ignored once the game ends.
@@ -86,30 +92,35 @@ function makeContext(run) {
     after(ms, fn) {
       run.timers.add(setTimeout(() => { if (active()) fn(); }, ms));
     },
-    loop(fn) {
+    // fn(dt) runs every frame. outro(dt) takes over for a moment after the game ends.
+    loop(fn, outro) {
       let last = null;
       const tick = (now) => {
-        if (!active()) return;
+        if (run !== current() || (run.ended && !(outro && now < run.endedAt + 1500))) return;
         run.frame = requestAnimationFrame(tick);
         if (document.hidden) { last = null; return; }
         const dt = last === null ? 0 : Math.min((now - last) / 1000, 0.05);
         last = now;
-        fn(dt);
+        (run.ended ? outro : fn)(dt);
       };
       run.frame = requestAnimationFrame(tick);
     },
 
     canvas(w, h, label) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const canvas = el('canvas', { width: w * dpr, height: h * dpr });
+      const canvas = el('canvas');
       canvas.setAttribute('role', 'img');
       canvas.setAttribute('aria-label', label);
       canvas.style.setProperty('--w', w);
       canvas.style.setProperty('--h', h);
       stage.append(canvas);
       stage.classList.add('captures-touch');
+      // Enough pixels to stay sharp when a big screen enlarges the board.
+      const dpr = window.devicePixelRatio || 1;
+      const scale = Math.min(Math.max(Math.min(dpr, 2), canvas.getBoundingClientRect().width / w * dpr), 4);
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
       const g = canvas.getContext('2d');
-      g.scale(dpr, dpr);
+      g.scale(scale, scale);
       const toLocal = (e) => {
         const r = canvas.getBoundingClientRect();
         return { x: ((e.clientX - r.left) / r.width) * w, y: ((e.clientY - r.top) / r.height) * h };
@@ -191,16 +202,17 @@ function makeContext(run) {
       if (isBest) bestOut.textContent = bestText();
       return isBest;
     },
-    end({ title, detail = '', score, delay = 500 }) {
+    end({ title, detail = '', score, won = false, delay = 500 }) {
       if (!active()) return;
       run.ended = true;
-      cancelAnimationFrame(run.frame);
+      run.endedAt = performance.now();
       const isBest = ctx.record(score);
       run.timers.add(setTimeout(() => {
         if (run !== current()) return;
         resultTitle.textContent = title;
         resultDetail.textContent = isBest ? `${detail} That is a new best.` : detail;
         result.hidden = false;
+        if (won || isBest) confetti(stage.parentElement);
         // Wait before taking focus so a held game key does not press the button.
         run.timers.add(setTimeout(() => againBtn.focus({ preventScroll: true }), 400));
       }, delay));
@@ -219,6 +231,7 @@ function start() {
   }
   run = { abort: new AbortController(), timers: new Set(), frame: 0, ended: false };
   result.hidden = true;
+  stage.parentElement.querySelector('.confetti')?.remove();
   stage.replaceChildren();
   stage.className = 'stage';
   scoreOut.textContent = '0';
@@ -301,7 +314,7 @@ async function goOnline() {
             if (run.ended) { round++; restart(); }
           } else if (run.ended) { /* late entry */
           } else if (text === 'resign') {
-            run.ctx.end({ title: fromMe ? 'You gave up' : 'You win', detail: fromMe ? 'Your friend wins this one.' : 'Your friend gave up.' });
+            run.ctx.end({ title: fromMe ? 'You gave up' : 'You win', won: !fromMe, detail: fromMe ? 'Your friend wins this one.' : 'Your friend gave up.' });
           } else run.receive?.(text, fromMe);
         },
         idle: () => { if (!run.ended) run.idle?.(); },

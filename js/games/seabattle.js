@@ -1,4 +1,5 @@
 import { el, pick } from '../dom.js';
+import { animate, pop, shake } from '../motion.js';
 
 const N = 10;
 const UNKNOWN = 5;
@@ -163,7 +164,7 @@ export default function create(ctx) {
     phase = ready.friend && myTurn ? 'you' : 'wait';
     render();
     sayTurn();
-    if (theirs.left.slice(0, FLEET.length).every((n) => n === 0)) ctx.end({ title: 'You win', detail: `You sank the whole fleet in ${shots} shots.`, delay: 900 });
+    if (theirs.left.slice(0, FLEET.length).every((n) => n === 0)) ctx.end({ title: 'You win', detail: `You sank the whole fleet in ${shots} shots.`, won: true, delay: 1300 });
     else if (mine.left.every((n) => n === 0)) ctx.end({ title: 'Your friend wins', detail: 'Your last ship went down.', delay: 900 });
   });
   online?.idle(() => { if (owed && !online.busy()) online.send(owed); });
@@ -172,6 +173,7 @@ export default function create(ctx) {
     phase = 'you';
     tools.hidden = true;
     enemySide.hidden = false;
+    animate(enemySide, [{ opacity: 0, translate: '0 24px' }, { opacity: 1, translate: '0 0' }], { duration: 320 });
     hover = -1;
     render();
     ctx.setStatus('Your turn. Fire at the enemy sea.');
@@ -187,12 +189,12 @@ export default function create(ctx) {
     phase = 'computer';
     render();
     if (theirs.left.every((n) => n === 0)) {
-      ctx.end({ title: 'You win', detail: `You sank the whole fleet in ${shots} shots.`, score: shots, delay: 900 });
+      ctx.end({ title: 'You win', detail: `You sank the whole fleet in ${shots} shots.`, score: shots, won: true, delay: 1300 });
       return;
     }
     const report = sunk >= 0 ? `You sank the ${FLEET[sunk][0].toLowerCase()}.` : hit ? 'Hit.' : 'Miss.';
     ctx.setStatus(report);
-    ctx.after(650, () => answer(report));
+    ctx.after(850, () => answer(report));
   }
   function answer(report) {
     const result = fire(mine, chooseShot(mine, skill));
@@ -206,10 +208,28 @@ export default function create(ctx) {
     ctx.setStatus(`${report} ${reply} Your turn.`);
   }
 
+  // Shows what just happened on one square. A sunk ship goes down square by square.
+  function react(cell, kind, at) {
+    if (kind === 'ship') { pop(cell, at * 30); return; }
+    const wave = (color, size) => animate(cell, [{ boxShadow: `0 0 0 0 ${color}`, zIndex: 3 }, { boxShadow: `0 0 0 ${size}px transparent`, zIndex: 3 }], { duration: 550, delay: at * 70 });
+    if (kind === 'miss') {
+      wave('#fff', 16);
+      animate(cell, [{ scale: 0.4 }, { scale: 1 }], { duration: 300 });
+    } else {
+      wave('#FFD34E', kind === 'hit' ? 26 : 18);
+      animate(cell, [{ scale: 1.7, backgroundColor: '#FFD34E', zIndex: 4 }, { scale: 0.85, zIndex: 4, offset: 0.6 }, { scale: 1, zIndex: 4 }], { duration: 380, delay: at * 70, fill: 'backwards' });
+    }
+  }
   function paint(cells, sea, showShips) {
+    let changed = 0;
     cells.forEach((cell, i) => {
       const id = sea.ship[i], sunk = id >= 0 && sea.left[id] === 0;
       const kind = sea.shot[i] ? (id < 0 ? 'miss' : sunk ? 'hit sunk' : 'hit') : showShips && id >= 0 ? 'ship' : '';
+      if ((cell.dataset.kind ?? '') !== kind) {
+        cell.dataset.kind = kind;
+        if (kind) react(cell, kind, changed++);
+        if (kind.startsWith('hit') && changed === 1) shake(cell.parentElement);
+      }
       cell.className = kind;
       cell.setAttribute('aria-label', `${'ABCDEFGHIJ'[Math.floor(i / N)]}${i % N + 1}, ${kind || 'open water'}`);
     });

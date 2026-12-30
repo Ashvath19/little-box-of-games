@@ -1,4 +1,5 @@
 import { el, pick } from '../dom.js';
+import { animate, hop } from '../motion.js';
 
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
 const winLine = (b) => LINES.find(([x, y, z]) => b[x] && b[x] === b[y] && b[x] === b[z]);
@@ -60,10 +61,10 @@ export default function create(ctx) {
     render();
     const line = winLine(b);
     if (line) {
-      line.forEach((n) => cells[n].classList.add('win'));
+      line.forEach((n, at) => { cells[n].classList.add('win'); hop(cells[n], 250 + at * 90); });
       const youWon = !friend && turn === me;
       if (youWon) ctx.setScore(++wins);
-      ctx.end({ title: friend ? `${turn} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Three in a row.', delay: 800 });
+      ctx.end({ title: friend ? `${turn} wins` : youWon ? 'You win' : online ? 'Your friend wins' : 'Computer wins', detail: 'Three in a row.', won: youWon, delay: 900 });
       return;
     }
     if (!free(b).length) { ctx.end({ title: 'Draw', detail: 'Nobody got three in a row.', delay: 700 }); return; }
@@ -73,7 +74,11 @@ export default function create(ctx) {
   }
   function render() {
     cells.forEach((cell, i) => {
-      cell.textContent = b[i];
+      if (cell.textContent !== b[i]) {
+        const mark = el('span', {}, b[i]);
+        cell.replaceChildren(mark);
+        animate(mark, [{ scale: 0, rotate: '-50deg' }, { scale: 1.2, rotate: '6deg', offset: 0.7 }, { scale: 1, rotate: '0deg' }], { duration: 280 });
+      }
       cell.className = b[i].toLowerCase();
       cell.setAttribute('aria-label', `Row ${Math.floor(i / 3) + 1}, column ${i % 3 + 1}, ${b[i] || 'empty'}`);
     });
