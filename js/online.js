@@ -28,7 +28,9 @@ function connect() {
   connecting ??= (async () => {
     const [{ initializeApp }, A, D] = await Promise.all(['app', 'auth', 'database'].map((name) => import(`${SDK}/firebase-${name}.js`)));
     const app = initializeApp(CONFIG);
-    const auth = A.getAuth(app);
+    // Not getAuth(), which also loads Google's pop-up sign-in code on phones.
+    const auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence, A.browserSessionPersistence] });
+    D.forceWebSockets(); // the fallback adds scripts to the page, which the pages' security policy blocks
     const db = D.getDatabase(app);
     // Tests only: add ?emulator on localhost to use the Firebase emulator.
     if (['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('emulator')) {
